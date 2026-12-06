@@ -19,7 +19,9 @@ val sramTokenProxyUrl: String = (project.findProperty("sram.tokenProxyUrl") as? 
 android {
     namespace = "org.happycode.karoo.health_connect"
     compileSdk {
-        version = release(37)
+        version = release(37) {
+            minorApiLevel = 1
+        }
     }
 
     defaultConfig {
