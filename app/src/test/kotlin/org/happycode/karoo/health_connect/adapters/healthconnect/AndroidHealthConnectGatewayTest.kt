@@ -199,5 +199,66 @@ class AndroidHealthConnectGatewayTest : FreeSpec() {
             capturedRecords.filterIsInstance<PowerRecord>() shouldHaveSize 1
             capturedRecords.filterIsInstance<SpeedRecord>() shouldHaveSize 1
         }
+
+        "should propagate ride local zone offset to all Health Connect records when non-UTC offset provided" {
+            //given
+            val gateway = AndroidHealthConnectGateway(client)
+            val localOffset = ZoneOffset.ofHours(2)
+            val localRide = sampleRide.copy(zoneOffset = localOffset)
+
+            //when
+            gateway.upsertRide(localRide, SyncPreferences())
+
+            //then
+            capturedRecords shouldHaveSize 8
+
+            val session = capturedRecords.filterIsInstance<ExerciseSessionRecord>().single()
+            session.startTime shouldBe startTime
+            session.endTime shouldBe endTime
+            session.startZoneOffset shouldBe localOffset
+            session.endZoneOffset shouldBe localOffset
+
+            val distance = capturedRecords.filterIsInstance<DistanceRecord>().single()
+            distance.startTime shouldBe startTime
+            distance.endTime shouldBe endTime
+            distance.startZoneOffset shouldBe localOffset
+            distance.endZoneOffset shouldBe localOffset
+
+            val calories = capturedRecords.filterIsInstance<TotalCaloriesBurnedRecord>().single()
+            calories.startTime shouldBe startTime
+            calories.endTime shouldBe endTime
+            calories.startZoneOffset shouldBe localOffset
+            calories.endZoneOffset shouldBe localOffset
+
+            val elevation = capturedRecords.filterIsInstance<ElevationGainedRecord>().single()
+            elevation.startTime shouldBe startTime
+            elevation.endTime shouldBe endTime
+            elevation.startZoneOffset shouldBe localOffset
+            elevation.endZoneOffset shouldBe localOffset
+
+            val heartRate = capturedRecords.filterIsInstance<HeartRateRecord>().single()
+            heartRate.startTime shouldBe startTime
+            heartRate.endTime shouldBe endTime
+            heartRate.startZoneOffset shouldBe localOffset
+            heartRate.endZoneOffset shouldBe localOffset
+
+            val power = capturedRecords.filterIsInstance<PowerRecord>().single()
+            power.startTime shouldBe startTime
+            power.endTime shouldBe endTime
+            power.startZoneOffset shouldBe localOffset
+            power.endZoneOffset shouldBe localOffset
+
+            val cadence = capturedRecords.filterIsInstance<CyclingPedalingCadenceRecord>().single()
+            cadence.startTime shouldBe startTime
+            cadence.endTime shouldBe endTime
+            cadence.startZoneOffset shouldBe localOffset
+            cadence.endZoneOffset shouldBe localOffset
+
+            val speed = capturedRecords.filterIsInstance<SpeedRecord>().single()
+            speed.startTime shouldBe startTime
+            speed.endTime shouldBe endTime
+            speed.startZoneOffset shouldBe localOffset
+            speed.endZoneOffset shouldBe localOffset
+        }
     }
 }
