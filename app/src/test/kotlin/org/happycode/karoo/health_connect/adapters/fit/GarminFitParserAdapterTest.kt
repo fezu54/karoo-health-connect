@@ -1,5 +1,6 @@
 package org.happycode.karoo.health_connect.adapters.fit
 
+import com.garmin.fit.ActivityMesg
 import com.garmin.fit.BufferEncoder
 import com.garmin.fit.DateTime
 import com.garmin.fit.File
@@ -14,11 +15,13 @@ import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.shouldBe
 import java.io.ByteArrayInputStream
 import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.Date
 
 class GarminFitParserAdapterTest : FreeSpec() {
     init {
-        val adapter = GarminFitParserAdapter()
+        val adapter = GarminFitParserAdapter { ZoneId.of("Europe/Berlin") }
 
     "should parse ride aggregate with telemetry from binary fit stream when valid stream provided" {
         //given
@@ -60,11 +63,12 @@ class GarminFitParserAdapterTest : FreeSpec() {
         val fitInputStream = ByteArrayInputStream(fitBytes)
 
         //when
-        val (_, title, parsedStartTime, endTime, _, metrics) = adapter.parse(fitInputStream)
+        val (_, title, parsedStartTime, endTime, zoneOffset, metrics) = adapter.parse(fitInputStream)
 
         //then
         parsedStartTime shouldBe startTime
         endTime shouldBe startTime.plusSeconds(3600)
+        zoneOffset shouldBe ZoneOffset.ofHours(1)
         title shouldBe "Cycling"
         metrics.totalDistanceMeters shouldBe 30000.0
         metrics.totalCalories shouldBe 750
@@ -122,5 +126,90 @@ class GarminFitParserAdapterTest : FreeSpec() {
         metrics.speeds.size shouldBe 1
         metrics.speeds.first().metersPerSecond shouldBe (7.0 plusOrMinus 0.01)
     }
+
+    "should extract positive zone offset from ActivityMesg when localTimestamp is present" {
+        //given
+        val startTime = Instant.parse("2026-11-09T08:00:00Z")
+        val fitInputStream = createFitStream(startTime) { utcSeconds ->
+            localTimestamp = utcSeconds + 7200L
+        }
+        val customAdapter = GarminFitParserAdapter { ZoneId.of("America/New_York") }
+
+        //when
+        val ride = customAdapter.parse(fitInputStream)
+
+        //then
+        ride.startTime shouldBe startTime
+        ride.zoneOffset shouldBe ZoneOffset.ofHours(2)
+    }
+
+    "should extract negative zone offset from ActivityMesg when localTimestamp is behind UTC" {
+        //given
+        val startTime = Instant.parse("2026-11-09T13:00:00Z")
+        val fitInputStream = createFitStream(startTime) { utcSeconds ->
+            localTimestamp = utcSeconds - 18000L
+        }
+
+        //when
+        val ride = adapter.parse(fitInputStream)
+
+        //then
+        ride.startTime shouldBe startTime
+        ride.zoneOffset shouldBe ZoneOffset.ofHours(-5)
+    }
+
+    "should fall back to device local timezone with DST rules when ActivityMesg localTimestamp is missing or zero" {
+        //given
+        val summerStartTime = Instant.parse("2026-07-09T08:00:00Z")
+        val missingLocalStream = createFitStream(summerStartTime) {}
+        val zeroLocalStream = createFitStream(summerStartTime) {
+            localTimestamp = 0L
+        }
+
+        //when
+        val missingLocalRide = adapter.parse(missingLocalStream)
+        val zeroLocalRide = adapter.parse(zeroLocalStream)
+
+        //then
+        missingLocalRide.zoneOffset shouldBe ZoneOffset.ofHours(2)
+        zeroLocalRide.zoneOffset shouldBe ZoneOffset.ofHours(2)
+    }
+
+    "should fall back to device local timezone when ActivityMesg offset is out of valid bounds" {
+        //given
+        val winterStartTime = Instant.parse("2026-11-09T08:00:00Z")
+        val fitInputStream = createFitStream(winterStartTime) { utcSeconds ->
+            localTimestamp = utcSeconds + 100_000L
+        }
+
+        //when
+        val ride = adapter.parse(fitInputStream)
+
+        //then
+        ride.zoneOffset shouldBe ZoneOffset.ofHours(1)
+    }
 }
+
+    private fun createFitStream(
+        startTime: Instant,
+        elapsedSeconds: Float = 3600f,
+        configureActivity: ActivityMesg.(Long) -> Unit,
+    ): ByteArrayInputStream {
+        val encoder = BufferEncoder(Fit.ProtocolVersion.V2_0)
+        val sessionMesg = SessionMesg().apply {
+            this.startTime = DateTime(Date.from(startTime))
+            totalElapsedTime = elapsedSeconds
+            sport = Sport.CYCLING
+        }
+        encoder.write(sessionMesg)
+
+        val endDateTime = DateTime(Date.from(startTime.plusSeconds(elapsedSeconds.toLong())))
+        val activityMesg = ActivityMesg().apply {
+            timestamp = endDateTime
+            configureActivity(endDateTime.timestamp)
+        }
+        encoder.write(activityMesg)
+
+        return ByteArrayInputStream(encoder.close())
+    }
 }
