@@ -36,3 +36,4 @@ Load specialized domain skills **only** when the task touches those subsystems (
 4. **Token-saving discipline**: Never run Gradle before editing files, never unpack `.aar`/`.jar` archives, and avoid redundant full-file reads.
 5. **Bounded review loop**: Every implementation passes through `dev-review` for at most 3 rounds before committing; escalate to the user if blockers persist after Round 3.
 6. **Why-only commits & PRs**: Both commit bodies and PR descriptions explain why in plain language (linking detailed GitHub issues in the footer) and never use issue-style sections, enumerate changed files, or narrate `git diff`.
+7. **Simple language**: Write every plan, issue, comment, commit body, PR description, and reply in simple, technically accurate prose. Avoid stacking multiple subordinate clauses, while keeping sentences smooth rather than choppy (see [AGENTS.md](../../../AGENTS.md)).

@@ -42,6 +42,7 @@ Type prefix MUST be strictly lowercase (`feat:`, `fix:`, never `Feat:`).
 ### Strict Body Rules ("Why", Never "What")
 
 - **Explain WHY** directly in plain, everyday language (no `Why:` or `## Why` heading needed): what problem existed, how users or sync reliability were affected, or why this trade-off/design was chosen.
+- **Keep prose simple and smooth**: Use plain, technically accurate wording. Avoid stacking multiple subordinate clauses, and avoid overly choppy sentences (see [AGENTS.md](../../../AGENTS.md)).
 - **NEVER list changed files** (`Modified Foo.kt`, `Added BarTest.kt`).
 - **NEVER narrate code edits** (`Added method X`, `Extracted class Y`, `Updated loop Z`) — that is what `git diff` is for.
 
