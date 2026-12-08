@@ -66,3 +66,7 @@ Thumbs.db
 release_notes.md
 distribution/
 
+# Agent worktrees and helper caches
+.worktrees/
+.agents/skills/dev-implement/scripts/.cache/
+

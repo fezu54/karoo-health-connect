@@ -115,3 +115,14 @@ class SyncRidesUseCaseTest : FreeSpec({
 - Never add `TODO` comments in lieu of implementation. If follow-up work is required, note it for issue tracking.
 - If a change introduces a new dependency or affects architecture, explicitly state which ring it belongs to and why.
 - String changes or additions must always include German translations in `res/values-de/strings.xml`.
+
+---
+
+## 6. Simple Language & Writing Style
+
+Apply these writing rules to every plan, GitHub issue, pull request, commit body, code comment, and explanation:
+
+- **Plain and Accurate**: Use simple, everyday wording while keeping technical terms precise.
+- **No Stacked Clauses**: Avoid long sentences with multiple subordinate clauses. Split complex thoughts into separate sentences instead.
+- **Natural Flow**: Do not make sentences overly choppy or robotic. Aim for clear, balanced sentences that read smoothly together.
+- **Active Voice**: State clearly what each component does instead of hiding the actor in passive phrasing.
