@@ -11,6 +11,8 @@ import androidx.health.connect.client.records.PowerRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.SpeedRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
+import androidx.health.connect.client.records.metadata.Device
+import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.response.InsertRecordsResponse
 import io.kotest.core.spec.IsolationMode
 import io.kotest.core.spec.style.FreeSpec
@@ -259,6 +261,55 @@ class AndroidHealthConnectGatewayTest : FreeSpec() {
             speed.endTime shouldBe endTime
             speed.startZoneOffset shouldBe localOffset
             speed.endZoneOffset shouldBe localOffset
+        }
+
+        "should tag all records as actively recorded by Hammerhead Karoo with version 1 when upserting ride" {
+            //given
+            val gateway = AndroidHealthConnectGateway(client)
+            val expectedDevice = Device(
+                type = Device.TYPE_UNKNOWN,
+                manufacturer = "Hammerhead",
+                model = "Karoo",
+            )
+
+            //when
+            gateway.upsertRide(sampleRide, SyncPreferences())
+
+            //then
+            capturedRecords shouldHaveSize 8
+            capturedRecords.forEach { record ->
+                record.metadata.recordingMethod shouldBe Metadata.RECORDING_METHOD_ACTIVELY_RECORDED
+                record.metadata.clientRecordVersion shouldBe 1L
+                record.metadata.device shouldBe expectedDevice
+            }
+        }
+
+        "should preserve active recording metadata when retrying session without route after SecurityException" {
+            //given
+            val gateway = AndroidHealthConnectGateway(client)
+            val expectedDevice = Device(
+                type = Device.TYPE_UNKNOWN,
+                manufacturer = "Hammerhead",
+                model = "Karoo",
+            )
+            coEvery { client.insertRecords(match { it.any { record -> record is ExerciseSessionRecord } }) } answers {
+                val records = firstArg<List<Record>>()
+                val session = records.first() as ExerciseSessionRecord
+                if (session.exerciseRouteResult is ExerciseRouteResult.Data) {
+                    throw SecurityException("Route permission not granted")
+                }
+                capturedRecords.addAll(records)
+                InsertRecordsResponse(emptyList())
+            }
+
+            //when
+            gateway.upsertRide(sampleRide, SyncPreferences())
+
+            //then
+            val session = capturedRecords.filterIsInstance<ExerciseSessionRecord>().single()
+            session.metadata.recordingMethod shouldBe Metadata.RECORDING_METHOD_ACTIVELY_RECORDED
+            session.metadata.clientRecordVersion shouldBe 1L
+            session.metadata.device shouldBe expectedDevice
         }
     }
 }

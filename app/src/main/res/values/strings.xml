@@ -13,6 +13,8 @@
     <string name="health_connect_available">Health Connect is installed and available.</string>
     <string name="health_connect_not_available">Health Connect is not available on this device.</string>
     <string name="check_grant_permissions">Check / Grant Permissions</string>
+    <string name="health_connect_priority_hint">If ride distances look too short, move Karoo Health Connect to the top under Activity in Health Connect\'s data priority settings.</string>
+    <string name="manage_data_priority">Manage Data Priority</string>
 
     <!-- Metrics to Sync Card -->
     <string name="metrics_to_sync_title">Metrics to Sync</string>

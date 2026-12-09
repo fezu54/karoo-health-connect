@@ -43,6 +43,7 @@ fun SyncDashboardScreen(
     onDisconnect: () -> Unit,
     onUpdatePreferences: (SyncPreferences) -> Unit,
     onRequestHealthPermissions: () -> Unit,
+    onOpenHealthConnectDataSettings: () -> Unit,
     onSyncNow: () -> Unit,
     onResetSync: () -> Unit,
     modifier: Modifier = Modifier,
@@ -77,6 +78,7 @@ fun SyncDashboardScreen(
             HealthConnectStatusCard(
                 isAvailable = uiState.isHealthConnectAvailable,
                 onRequestPermissions = onRequestHealthPermissions,
+                onOpenDataSettings = onOpenHealthConnectDataSettings,
             )
 
             SyncMetricsCard(
@@ -147,6 +149,7 @@ private fun SramConnectionCard(
 private fun HealthConnectStatusCard(
     isAvailable: Boolean,
     onRequestPermissions: () -> Unit,
+    onOpenDataSettings: () -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -166,6 +169,16 @@ private fun HealthConnectStatusCard(
                 Spacer(modifier = Modifier.height(12.dp))
                 OutlinedButton(onClick = onRequestPermissions) {
                     Text(stringResource(R.string.check_grant_permissions))
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = stringResource(R.string.health_connect_priority_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedButton(onClick = onOpenDataSettings) {
+                    Text(stringResource(R.string.manage_data_priority))
                 }
             }
         }

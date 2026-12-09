@@ -8,6 +8,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
+import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.CyclingPedalingCadenceRecord
@@ -65,6 +66,7 @@ class MainActivity : ComponentActivity() {
                     onDisconnect = viewModel::disconnect,
                     onUpdatePreferences = viewModel::updatePreferences,
                     onRequestHealthPermissions = ::requestHealthPermissions,
+                    onOpenHealthConnectDataSettings = ::openHealthConnectDataSettings,
                     onSyncNow = viewModel::syncNow,
                     onResetSync = viewModel::resetSyncHistoryAndSync,
                 )
@@ -115,5 +117,18 @@ class MainActivity : ComponentActivity() {
             HealthPermission.PERMISSION_WRITE_EXERCISE_ROUTE,
         )
         requestPermissionsLauncher.launch(permissions)
+    }
+
+    private fun openHealthConnectDataSettings() {
+        val intent = HealthConnectClient.getHealthConnectManageDataIntent(this)
+        runCatching {
+            startActivity(intent)
+        }.onFailure { error ->
+            Log.w(TAG, "Failed to open Health Connect data settings: ${error.message}")
+        }
+    }
+
+    companion object {
+        private const val TAG = "MainActivity"
     }
 }
