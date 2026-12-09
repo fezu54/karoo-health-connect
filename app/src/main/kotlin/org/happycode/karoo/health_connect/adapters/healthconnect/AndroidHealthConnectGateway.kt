@@ -12,6 +12,7 @@ import androidx.health.connect.client.records.PowerRecord
 import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.SpeedRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
+import androidx.health.connect.client.records.metadata.Device
 import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.units.Energy
 import androidx.health.connect.client.units.Length
@@ -62,7 +63,7 @@ class AndroidHealthConnectGateway(
             exerciseType = ExerciseSessionRecord.EXERCISE_TYPE_BIKING,
             title = ride.title,
             exerciseRoute = route,
-            metadata = Metadata.manualEntry(clientRecordId = "karoo_session_${ride.id.value}"),
+            metadata = buildMetadata("karoo_session_${ride.id.value}"),
         )
 
     private suspend fun insertOptionalMetrics(ride: Ride, preferences: SyncPreferences) {
@@ -74,7 +75,7 @@ class AndroidHealthConnectGateway(
                     endTime = ride.endTime,
                     endZoneOffset = ride.zoneOffset,
                     distance = Length.meters(distanceMeters),
-                    metadata = Metadata.manualEntry(clientRecordId = "karoo_dist_${ride.id.value}"),
+                    metadata = buildMetadata("karoo_dist_${ride.id.value}"),
                 ),
                 "distance",
             )
@@ -89,7 +90,7 @@ class AndroidHealthConnectGateway(
                         endTime = ride.endTime,
                         endZoneOffset = ride.zoneOffset,
                         energy = Energy.kilocalories(calories.toDouble()),
-                        metadata = Metadata.manualEntry(clientRecordId = "karoo_cal_${ride.id.value}"),
+                        metadata = buildMetadata("karoo_cal_${ride.id.value}"),
                     ),
                     "calories",
                 )
@@ -105,7 +106,7 @@ class AndroidHealthConnectGateway(
                         endTime = ride.endTime,
                         endZoneOffset = ride.zoneOffset,
                         elevation = Length.meters(elevationGain),
-                        metadata = Metadata.manualEntry(clientRecordId = "karoo_elev_${ride.id.value}"),
+                        metadata = buildMetadata("karoo_elev_${ride.id.value}"),
                     ),
                     "elevation",
                 )
@@ -126,7 +127,7 @@ class AndroidHealthConnectGateway(
                             samples = samples.map { (timestamp, bpm) ->
                                 HeartRateRecord.Sample(timestamp, bpm.toLong())
                             },
-                            metadata = Metadata.manualEntry(clientRecordId = "karoo_hr_${ride.id.value}"),
+                            metadata = buildMetadata("karoo_hr_${ride.id.value}"),
                         ),
                         "heart rate",
                     )
@@ -147,7 +148,7 @@ class AndroidHealthConnectGateway(
                             samples = samples.map { (timestamp, watts) ->
                                 PowerRecord.Sample(timestamp, Power.watts(watts.toDouble()))
                             },
-                            metadata = Metadata.manualEntry(clientRecordId = "karoo_pwr_${ride.id.value}"),
+                            metadata = buildMetadata("karoo_pwr_${ride.id.value}"),
                         ),
                         "power",
                     )
@@ -168,7 +169,7 @@ class AndroidHealthConnectGateway(
                             samples = samples.map { (timestamp, rpm) ->
                                 CyclingPedalingCadenceRecord.Sample(timestamp, rpm.toDouble())
                             },
-                            metadata = Metadata.manualEntry(clientRecordId = "karoo_cad_${ride.id.value}"),
+                            metadata = buildMetadata("karoo_cad_${ride.id.value}"),
                         ),
                         "cadence",
                     )
@@ -189,7 +190,7 @@ class AndroidHealthConnectGateway(
                             samples = samples.map { (timestamp, speed) ->
                                 SpeedRecord.Sample(timestamp, Velocity.metersPerSecond(speed))
                             },
-                            metadata = Metadata.manualEntry(clientRecordId = "karoo_spd_${ride.id.value}"),
+                            metadata = buildMetadata("karoo_spd_${ride.id.value}"),
                         ),
                         "speed",
                     )
@@ -228,7 +229,20 @@ class AndroidHealthConnectGateway(
         return ExerciseRoute(route = distinctPoints)
     }
 
+    private fun buildMetadata(recordId: String): Metadata =
+        Metadata.activelyRecorded(
+            device = KAROO_DEVICE,
+            clientRecordId = recordId,
+            clientRecordVersion = CLIENT_RECORD_VERSION,
+        )
+
     companion object {
         private const val TAG = "HealthConnectGateway"
+        private const val CLIENT_RECORD_VERSION = 1L
+        private val KAROO_DEVICE = Device(
+            type = Device.TYPE_UNKNOWN,
+            manufacturer = "Hammerhead",
+            model = "Karoo",
+        )
     }
 }
