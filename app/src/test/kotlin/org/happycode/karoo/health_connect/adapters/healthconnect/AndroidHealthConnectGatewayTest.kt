@@ -16,13 +16,19 @@ import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.response.InsertRecordsResponse
 import io.kotest.core.spec.IsolationMode
 import io.kotest.core.spec.style.FreeSpec
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.comparables.shouldBeLessThanOrEqualTo
+import io.kotest.matchers.ints.shouldBeInRange
+import io.kotest.matchers.ints.shouldBeLessThanOrEqual
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.types.shouldBeInstanceOf
 import io.mockk.coEvery
 import io.mockk.mockk
 import java.time.Instant
 import java.time.ZoneOffset
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.toKotlinInstant
 import org.happycode.karoo.health_connect.domain.model.CadenceSample
 import org.happycode.karoo.health_connect.domain.model.GpsPoint
 import org.happycode.karoo.health_connect.domain.model.HeartRateSample
@@ -238,27 +244,30 @@ class AndroidHealthConnectGatewayTest : FreeSpec() {
             elevation.startZoneOffset shouldBe localOffset
             elevation.endZoneOffset shouldBe localOffset
 
+            val sampleStartTime = startTime.plusSeconds(10)
+            val sampleEndTime = sampleStartTime.plusMillis(1)
+
             val heartRate = capturedRecords.filterIsInstance<HeartRateRecord>().single()
-            heartRate.startTime shouldBe startTime
-            heartRate.endTime shouldBe endTime
+            heartRate.startTime shouldBe sampleStartTime
+            heartRate.endTime shouldBe sampleEndTime
             heartRate.startZoneOffset shouldBe localOffset
             heartRate.endZoneOffset shouldBe localOffset
 
             val power = capturedRecords.filterIsInstance<PowerRecord>().single()
-            power.startTime shouldBe startTime
-            power.endTime shouldBe endTime
+            power.startTime shouldBe sampleStartTime
+            power.endTime shouldBe sampleEndTime
             power.startZoneOffset shouldBe localOffset
             power.endZoneOffset shouldBe localOffset
 
             val cadence = capturedRecords.filterIsInstance<CyclingPedalingCadenceRecord>().single()
-            cadence.startTime shouldBe startTime
-            cadence.endTime shouldBe endTime
+            cadence.startTime shouldBe sampleStartTime
+            cadence.endTime shouldBe sampleEndTime
             cadence.startZoneOffset shouldBe localOffset
             cadence.endZoneOffset shouldBe localOffset
 
             val speed = capturedRecords.filterIsInstance<SpeedRecord>().single()
-            speed.startTime shouldBe startTime
-            speed.endTime shouldBe endTime
+            speed.startTime shouldBe sampleStartTime
+            speed.endTime shouldBe sampleEndTime
             speed.startZoneOffset shouldBe localOffset
             speed.endZoneOffset shouldBe localOffset
         }
@@ -311,5 +320,162 @@ class AndroidHealthConnectGatewayTest : FreeSpec() {
             session.metadata.clientRecordVersion shouldBe 1L
             session.metadata.device shouldBe expectedDevice
         }
+
+        "should chunk series records, downsample route, and batch inserts without exceeding size limits for a 6-hour ride" {
+            //given
+            val totalSeconds = 21_600
+            val longEndTime = startTime.plusSeconds(totalSeconds.toLong())
+            val turnIndexes = listOf(5_400, 10_800, 16_200)
+            val gpsTrack = List(totalSeconds) { second ->
+                val (lat, lon) = when {
+                    second <= 5_400 -> (47.0 + (second * 0.00005)) to 8.5
+                    second <= 10_800 -> (47.0 + (5_400 * 0.00005)) to (8.5 + ((second - 5_400) * 0.00005))
+                    second <= 16_200 -> (47.0 + ((16_200 - second) * 0.00005)) to (8.5 + (5_400 * 0.00005))
+                    else -> 47.0 to (8.5 + ((totalSeconds - 1 - second) * 0.00005))
+                }
+                GpsPoint(startTime.plusSeconds(second.toLong()), lat, lon, 450.0)
+            }
+            val longRide = Ride(
+                id = RideId("long-ride-6h"),
+                title = "Gran Fondo",
+                startTime = startTime,
+                endTime = longEndTime,
+                zoneOffset = ZoneOffset.UTC,
+                metrics = RideMetrics(
+                    heartRates = List(totalSeconds) { HeartRateSample(startTime.plusSeconds(it.toLong()), 145) },
+                    powers = List(totalSeconds) { PowerSample(startTime.plusSeconds(it.toLong()), 220) },
+                    cadences = List(totalSeconds) { CadenceSample(startTime.plusSeconds(it.toLong()), 88) },
+                    speeds = List(totalSeconds) { SpeedSample(startTime.plusSeconds(it.toLong()), 9.2) },
+                    route = gpsTrack,
+                    totalDistanceMeters = 198_000.0,
+                    totalElevationGainMeters = 2_400.0,
+                    totalCalories = 4_800,
+                ),
+            )
+            val capturedBatches = mutableListOf<List<Record>>()
+            coEvery { client.insertRecords(any()) } answers {
+                val batch = firstArg<List<Record>>()
+                check(batch.size <= 5) { "Batch exceeded max size 5: ${batch.size}" }
+                batch.forEach { record ->
+                    val estimatedBytes = estimateRecordBytes(record)
+                    check(estimatedBytes < 1_000_000) {
+                        "Record ${record::class.simpleName} exceeded 1 MB limit: estimated $estimatedBytes bytes"
+                    }
+                }
+                capturedBatches.add(batch)
+                capturedRecords.addAll(batch)
+                InsertRecordsResponse(emptyList())
+            }
+            val gateway = AndroidHealthConnectGateway(client)
+
+            //when
+            gateway.upsertRide(longRide, SyncPreferences())
+
+            //then
+            capturedBatches.all { it.size <= 5 } shouldBe true
+
+            val session = capturedRecords.filterIsInstance<ExerciseSessionRecord>().single()
+            val routeData = session.exerciseRouteResult.shouldBeInstanceOf<ExerciseRouteResult.Data>()
+            val simplifiedRoute = routeData.exerciseRoute.route
+            simplifiedRoute.size shouldBeLessThanOrEqual 3_000
+            simplifiedRoute.first().time shouldBe gpsTrack.first().timestamp
+            simplifiedRoute.first().latitude shouldBe gpsTrack.first().latitude
+            simplifiedRoute.last().time shouldBe gpsTrack.last().timestamp
+            simplifiedRoute.last().latitude shouldBe gpsTrack.last().latitude
+            turnIndexes.forEach { turnIndex ->
+                simplifiedRoute.map { it.time } shouldContain gpsTrack[turnIndex].timestamp
+            }
+
+            val heartRateRecords = capturedRecords.filterIsInstance<HeartRateRecord>()
+            heartRateRecords.sumOf { it.samples.size } shouldBe totalSeconds
+            heartRateRecords.map { it.metadata.clientRecordId }.distinct() shouldHaveSize heartRateRecords.size
+            heartRateRecords.first().metadata.clientRecordId shouldBe "karoo_hr_long-ride-6h"
+            heartRateRecords[1].metadata.clientRecordId shouldBe "karoo_hr_long-ride-6h_1"
+            heartRateRecords.forEach { record ->
+                record.samples.size shouldBeInRange 1..1_000
+                (record.startTime < record.endTime) shouldBe true
+                (record.endTime.toKotlinInstant() - record.startTime.toKotlinInstant()) shouldBeLessThanOrEqualTo 15.minutes
+                record.samples.all { it.time in record.startTime..record.endTime } shouldBe true
+            }
+
+            val powerRecords = capturedRecords.filterIsInstance<PowerRecord>()
+            powerRecords.sumOf { it.samples.size } shouldBe totalSeconds
+            powerRecords.map { it.metadata.clientRecordId }.distinct() shouldHaveSize powerRecords.size
+            powerRecords.first().metadata.clientRecordId shouldBe "karoo_pwr_long-ride-6h"
+            powerRecords[1].metadata.clientRecordId shouldBe "karoo_pwr_long-ride-6h_1"
+            powerRecords.forEach { record ->
+                record.samples.size shouldBeInRange 1..1_000
+                (record.startTime < record.endTime) shouldBe true
+                (record.endTime.toKotlinInstant() - record.startTime.toKotlinInstant()) shouldBeLessThanOrEqualTo 15.minutes
+                record.samples.all { it.time in record.startTime..record.endTime } shouldBe true
+            }
+
+            val cadenceRecords = capturedRecords.filterIsInstance<CyclingPedalingCadenceRecord>()
+            cadenceRecords.sumOf { it.samples.size } shouldBe totalSeconds
+            cadenceRecords.map { it.metadata.clientRecordId }.distinct() shouldHaveSize cadenceRecords.size
+            cadenceRecords.first().metadata.clientRecordId shouldBe "karoo_cad_long-ride-6h"
+            cadenceRecords[1].metadata.clientRecordId shouldBe "karoo_cad_long-ride-6h_1"
+            cadenceRecords.forEach { record ->
+                record.samples.size shouldBeInRange 1..1_000
+                (record.startTime < record.endTime) shouldBe true
+                (record.endTime.toKotlinInstant() - record.startTime.toKotlinInstant()) shouldBeLessThanOrEqualTo 15.minutes
+                record.samples.all { it.time in record.startTime..record.endTime } shouldBe true
+            }
+
+            val speedRecords = capturedRecords.filterIsInstance<SpeedRecord>()
+            speedRecords.sumOf { it.samples.size } shouldBe totalSeconds
+            speedRecords.map { it.metadata.clientRecordId }.distinct() shouldHaveSize speedRecords.size
+            speedRecords.first().metadata.clientRecordId shouldBe "karoo_spd_long-ride-6h"
+            speedRecords[1].metadata.clientRecordId shouldBe "karoo_spd_long-ride-6h_1"
+            speedRecords.forEach { record ->
+                record.samples.size shouldBeInRange 1..1_000
+                (record.startTime < record.endTime) shouldBe true
+                (record.endTime.toKotlinInstant() - record.startTime.toKotlinInstant()) shouldBeLessThanOrEqualTo 15.minutes
+                record.samples.all { it.time in record.startTime..record.endTime } shouldBe true
+            }
+        }
+
+        "should stop inserting remaining cadence batches when first cadence batch throws SecurityException" {
+            //given
+            val sampleCount = 6_000
+            val ride = sampleRide.copy(
+                endTime = startTime.plusSeconds(sampleCount.toLong()),
+                metrics = sampleRide.metrics.copy(
+                    cadences = List(sampleCount) { CadenceSample(startTime.plusSeconds(it.toLong()), 85) },
+                ),
+            )
+            var cadenceBatchCalls = 0
+            coEvery { client.insertRecords(match { it.any { record -> record is CyclingPedalingCadenceRecord } }) } answers {
+                cadenceBatchCalls++
+                throw SecurityException("Cadence permission denied")
+            }
+            val gateway = AndroidHealthConnectGateway(client)
+
+            //when
+            gateway.upsertRide(ride, SyncPreferences())
+
+            //then
+            cadenceBatchCalls shouldBe 1
+            capturedRecords.filterIsInstance<CyclingPedalingCadenceRecord>() shouldBe emptyList()
+            capturedRecords.filterIsInstance<HeartRateRecord>() shouldHaveSize 1
+            capturedRecords.filterIsInstance<PowerRecord>() shouldHaveSize 1
+            capturedRecords.filterIsInstance<SpeedRecord>() shouldHaveSize 1
+        }
+    }
+
+    private fun estimateRecordBytes(record: Record): Int = when (record) {
+        is ExerciseSessionRecord -> {
+            val routePoints = (record.exerciseRouteResult as? ExerciseRouteResult.Data)
+                ?.exerciseRoute
+                ?.route
+                ?.size
+                ?: 0
+            1_024 + (routePoints * 128)
+        }
+        is HeartRateRecord -> 512 + (record.samples.size * 64)
+        is PowerRecord -> 512 + (record.samples.size * 64)
+        is CyclingPedalingCadenceRecord -> 512 + (record.samples.size * 64)
+        is SpeedRecord -> 512 + (record.samples.size * 64)
+        else -> 512
     }
 }
