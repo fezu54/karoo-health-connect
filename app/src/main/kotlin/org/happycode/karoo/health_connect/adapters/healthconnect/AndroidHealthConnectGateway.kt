@@ -18,6 +18,10 @@ import androidx.health.connect.client.units.Energy
 import androidx.health.connect.client.units.Length
 import androidx.health.connect.client.units.Power
 import androidx.health.connect.client.units.Velocity
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Instant
+import kotlin.time.toJavaInstant
+import kotlin.time.toKotlinInstant
 import org.happycode.karoo.health_connect.domain.gateway.HealthConnectGateway
 import org.happycode.karoo.health_connect.domain.model.Ride
 import org.happycode.karoo.health_connect.domain.model.SyncPreferences
@@ -26,6 +30,9 @@ class AndroidHealthConnectGateway(
     private val healthConnectClient: HealthConnectClient,
     private val availabilityChecker: () -> Boolean = { true },
 ) : HealthConnectGateway {
+
+    private val seriesChunker = SeriesChunker()
+    private val routeSimplifier = ExerciseRouteSimplifier()
 
     override suspend fun isAvailable(): Boolean = availabilityChecker()
 
@@ -67,6 +74,11 @@ class AndroidHealthConnectGateway(
         )
 
     private suspend fun insertOptionalMetrics(ride: Ride, preferences: SyncPreferences) {
+        insertSummaryMetrics(ride, preferences)
+        insertSeriesMetrics(ride, preferences)
+    }
+
+    private suspend fun insertSummaryMetrics(ride: Ride, preferences: SyncPreferences) {
         ride.metrics.totalDistanceMeters?.takeIf { it > 0.0 }?.let { distanceMeters ->
             insertMetricSafe(
                 DistanceRecord(
@@ -112,98 +124,132 @@ class AndroidHealthConnectGateway(
                 )
             }
         }
+    }
 
+    private suspend fun insertSeriesMetrics(ride: Ride, preferences: SyncPreferences) {
         if (preferences.syncHeartRate) {
-            ride.metrics.heartRates
-                .filter { (timestamp) -> (timestamp in (ride.startTime..ride.endTime)) }
-                .takeIf { it.isNotEmpty() }
-                ?.let { samples ->
-                    insertMetricSafe(
-                        HeartRateRecord(
-                            startTime = ride.startTime,
-                            startZoneOffset = ride.zoneOffset,
-                            endTime = ride.endTime,
-                            endZoneOffset = ride.zoneOffset,
-                            samples = samples.map { (timestamp, bpm) ->
-                                HeartRateRecord.Sample(timestamp, bpm.toLong())
-                            },
-                            metadata = buildMetadata("karoo_hr_${ride.id.value}"),
-                        ),
-                        "heart rate",
-                    )
-                }
+            insertChunkedSeries(
+                ride,
+                samples = ride.metrics.heartRates,
+                baseRecordId = "karoo_hr_${ride.id.value}",
+                metricName = "heart rate",
+                timestampSelector = { it.timestamp.toKotlinInstant() },
+            ) { chunk, recordMetadata ->
+                HeartRateRecord(
+                    startTime = chunk.startTime.toJavaInstant(),
+                    startZoneOffset = ride.zoneOffset,
+                    endTime = chunk.endTime.toJavaInstant(),
+                    endZoneOffset = ride.zoneOffset,
+                    samples = chunk.samples.map { (timestamp, bpm) ->
+                        HeartRateRecord.Sample(timestamp, bpm.toLong())
+                    },
+                    metadata = recordMetadata,
+                )
+            }
         }
 
         if (preferences.syncPower) {
-            ride.metrics.powers
-                .filter { (timestamp) -> (timestamp in (ride.startTime..ride.endTime)) }
-                .takeIf { it.isNotEmpty() }
-                ?.let { samples ->
-                    insertMetricSafe(
-                        PowerRecord(
-                            startTime = ride.startTime,
-                            startZoneOffset = ride.zoneOffset,
-                            endTime = ride.endTime,
-                            endZoneOffset = ride.zoneOffset,
-                            samples = samples.map { (timestamp, watts) ->
-                                PowerRecord.Sample(timestamp, Power.watts(watts.toDouble()))
-                            },
-                            metadata = buildMetadata("karoo_pwr_${ride.id.value}"),
-                        ),
-                        "power",
-                    )
-                }
+            insertChunkedSeries(
+                ride,
+                samples = ride.metrics.powers,
+                baseRecordId = "karoo_pwr_${ride.id.value}",
+                metricName = "power",
+                timestampSelector = { it.timestamp.toKotlinInstant() },
+            ) { chunk, recordMetadata ->
+                PowerRecord(
+                    startTime = chunk.startTime.toJavaInstant(),
+                    startZoneOffset = ride.zoneOffset,
+                    endTime = chunk.endTime.toJavaInstant(),
+                    endZoneOffset = ride.zoneOffset,
+                    samples = chunk.samples.map { (timestamp, watts) ->
+                        PowerRecord.Sample(timestamp, Power.watts(watts.toDouble()))
+                    },
+                    metadata = recordMetadata,
+                )
+            }
         }
 
         if (preferences.syncCadence) {
-            ride.metrics.cadences
-                .filter { (timestamp) -> (timestamp in (ride.startTime..ride.endTime)) }
-                .takeIf { it.isNotEmpty() }
-                ?.let { samples ->
-                    insertMetricSafe(
-                        CyclingPedalingCadenceRecord(
-                            startTime = ride.startTime,
-                            startZoneOffset = ride.zoneOffset,
-                            endTime = ride.endTime,
-                            endZoneOffset = ride.zoneOffset,
-                            samples = samples.map { (timestamp, rpm) ->
-                                CyclingPedalingCadenceRecord.Sample(timestamp, rpm.toDouble())
-                            },
-                            metadata = buildMetadata("karoo_cad_${ride.id.value}"),
-                        ),
-                        "cadence",
-                    )
-                }
+            insertChunkedSeries(
+                ride,
+                samples = ride.metrics.cadences,
+                baseRecordId = "karoo_cad_${ride.id.value}",
+                metricName = "cadence",
+                timestampSelector = { it.timestamp.toKotlinInstant() },
+            ) { chunk, recordMetadata ->
+                CyclingPedalingCadenceRecord(
+                    startTime = chunk.startTime.toJavaInstant(),
+                    startZoneOffset = ride.zoneOffset,
+                    endTime = chunk.endTime.toJavaInstant(),
+                    endZoneOffset = ride.zoneOffset,
+                    samples = chunk.samples.map { (timestamp, rpm) ->
+                        CyclingPedalingCadenceRecord.Sample(timestamp, rpm.toDouble())
+                    },
+                    metadata = recordMetadata,
+                )
+            }
         }
 
         if (preferences.syncSpeed) {
-            ride.metrics.speeds
-                .filter { (timestamp) -> (timestamp in (ride.startTime..ride.endTime)) }
-                .takeIf { it.isNotEmpty() }
-                ?.let { samples ->
-                    insertMetricSafe(
-                        SpeedRecord(
-                            startTime = ride.startTime,
-                            startZoneOffset = ride.zoneOffset,
-                            endTime = ride.endTime,
-                            endZoneOffset = ride.zoneOffset,
-                            samples = samples.map { (timestamp, speed) ->
-                                SpeedRecord.Sample(timestamp, Velocity.metersPerSecond(speed))
-                            },
-                            metadata = buildMetadata("karoo_spd_${ride.id.value}"),
-                        ),
-                        "speed",
-                    )
-                }
+            insertChunkedSeries(
+                ride,
+                samples = ride.metrics.speeds,
+                baseRecordId = "karoo_spd_${ride.id.value}",
+                metricName = "speed",
+                timestampSelector = { it.timestamp.toKotlinInstant() },
+            ) { chunk, recordMetadata ->
+                SpeedRecord(
+                    startTime = chunk.startTime.toJavaInstant(),
+                    startZoneOffset = ride.zoneOffset,
+                    endTime = chunk.endTime.toJavaInstant(),
+                    endZoneOffset = ride.zoneOffset,
+                    samples = chunk.samples.map { (timestamp, speed) ->
+                        SpeedRecord.Sample(timestamp, Velocity.metersPerSecond(speed))
+                    },
+                    metadata = recordMetadata,
+                )
+            }
+        }
+    }
+
+    private suspend fun <T, R : Record> insertChunkedSeries(
+        ride: Ride,
+        samples: List<T>,
+        baseRecordId: String,
+        metricName: String,
+        timestampSelector: (T) -> Instant,
+        recordFactory: (SeriesChunk<T>, Metadata) -> R,
+    ) {
+        val records = seriesChunker
+            .chunk(samples, ride.startTime.toKotlinInstant(), ride.endTime.toKotlinInstant(), timestampSelector)
+            .mapIndexed { chunkIndex, chunk ->
+                val recordId = if (chunkIndex == 0) baseRecordId else "${baseRecordId}_$chunkIndex"
+                recordFactory(chunk, buildMetadata(recordId))
+            }
+
+        if (records.isNotEmpty()) {
+            insertMetricRecordsSafe(records, metricName)
+        }
+    }
+
+    private suspend fun insertMetricRecordsSafe(records: List<Record>, metricName: String) {
+        for (batch in records.chunked(MAX_RECORDS_PER_BATCH)) {
+            val result = runCatching {
+                healthConnectClient.insertRecords(batch)
+            }
+            val error = result.exceptionOrNull() ?: continue
+            if (error is CancellationException) {
+                throw error
+            }
+            Log.w(TAG, "Failed to insert $metricName record batch: ${error.message}")
+            if (error is SecurityException) {
+                return
+            }
         }
     }
 
     private suspend fun insertMetricSafe(record: Record, metricName: String) {
-        runCatching {
-            healthConnectClient.insertRecords(listOf(record))
-        }.onFailure { error ->
-            Log.w(TAG, "Failed to insert $metricName record: ${error.message}")
-        }
+        insertMetricRecordsSafe(listOf(record), metricName)
     }
 
     private fun createExerciseRoute(ride: Ride): ExerciseRoute? {
@@ -212,6 +258,14 @@ class AndroidHealthConnectGateway(
             .filter { (timestamp) -> (timestamp in (ride.startTime..ride.endTime)) }
             .distinctBy { (timestamp) -> timestamp }
             .sortedBy { (timestamp) -> timestamp }
+            .toList()
+
+        if (distinctPoints.isEmpty()) {
+            return null
+        }
+
+        val simplifiedLocations = routeSimplifier
+            .simplify(distinctPoints)
             .map { (timestamp, latitude, longitude, altitudeMeters) ->
                 ExerciseRoute.Location(
                     time = timestamp,
@@ -220,13 +274,8 @@ class AndroidHealthConnectGateway(
                     altitude = altitudeMeters?.let { Length.meters(it) },
                 )
             }
-            .toList()
 
-        if (distinctPoints.isEmpty()) {
-            return null
-        }
-
-        return ExerciseRoute(route = distinctPoints)
+        return ExerciseRoute(route = simplifiedLocations)
     }
 
     private fun buildMetadata(recordId: String): Metadata =
@@ -239,6 +288,7 @@ class AndroidHealthConnectGateway(
     companion object {
         private const val TAG = "HealthConnectGateway"
         private const val CLIENT_RECORD_VERSION = 1L
+        private const val MAX_RECORDS_PER_BATCH = 5
         private val KAROO_DEVICE = Device(
             type = Device.TYPE_UNKNOWN,
             manufacturer = "Hammerhead",
