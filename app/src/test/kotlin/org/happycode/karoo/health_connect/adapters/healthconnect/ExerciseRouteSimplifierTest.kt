@@ -1,7 +1,6 @@
 package org.happycode.karoo.health_connect.adapters.healthconnect
 
 import io.kotest.core.spec.style.FreeSpec
-import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.ints.shouldBeLessThanOrEqual
@@ -101,7 +100,10 @@ class ExerciseRouteSimplifierTest : FreeSpec({
         simplified.first() shouldBe points.first()
         simplified.last() shouldBe points.last()
         simplified.size shouldBeGreaterThan 10
-        simplified shouldContain points[pointCount / 2]
+        simplified.size shouldBeLessThanOrEqual (pointCount / 2)
+        (simplified.minOf { it.longitude } < 8.531) shouldBe true
+        (simplified.maxOf { it.latitude } > 47.379) shouldBe true
+        (simplified.minOf { it.latitude } < 47.361) shouldBe true
     }
 
     "should enforce maxPoints cap on extreme zigzag track while keeping start, end, and order" {
