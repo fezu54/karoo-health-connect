@@ -19,6 +19,7 @@ import io.kotest.core.spec.style.FreeSpec
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.comparables.shouldBeLessThanOrEqualTo
+import io.kotest.matchers.doubles.plusOrMinus
 import io.kotest.matchers.ints.shouldBeInRange
 import io.kotest.matchers.ints.shouldBeLessThanOrEqual
 import io.kotest.matchers.shouldBe
@@ -30,6 +31,7 @@ import java.time.ZoneOffset
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.toKotlinInstant
 import org.happycode.karoo.health_connect.domain.model.CadenceSample
+import org.happycode.karoo.health_connect.domain.model.DistanceSample
 import org.happycode.karoo.health_connect.domain.model.GpsPoint
 import org.happycode.karoo.health_connect.domain.model.HeartRateSample
 import org.happycode.karoo.health_connect.domain.model.PowerSample
@@ -457,6 +459,105 @@ class AndroidHealthConnectGatewayTest : FreeSpec() {
             //then
             cadenceBatchCalls shouldBe 1
             capturedRecords.filterIsInstance<CyclingPedalingCadenceRecord>() shouldBe emptyList()
+            capturedRecords.filterIsInstance<HeartRateRecord>() shouldHaveSize 1
+            capturedRecords.filterIsInstance<PowerRecord>() shouldHaveSize 1
+            capturedRecords.filterIsInstance<SpeedRecord>() shouldHaveSize 1
+        }
+
+        "should insert granular 1-minute DistanceRecord chunks batched within limits and skip pauses when distance samples provided" {
+            //given
+            val totalSeconds = 7_200
+            val pauseStart = 3_000
+            val pauseEnd = 3_900
+            val localOffset = ZoneOffset.ofHours(1)
+            val expectedDevice = Device(
+                type = Device.TYPE_UNKNOWN,
+                manufacturer = "Hammerhead",
+                model = "Karoo",
+            )
+            var cumulative = 0.0
+            val distanceSamples = (0..totalSeconds).map { second ->
+                if ((second > 0) && (second !in (pauseStart + 1)..pauseEnd)) {
+                    cumulative += 10.0
+                }
+                DistanceSample(startTime.plusSeconds(second.toLong()), cumulative)
+            }
+            val ride = sampleRide.copy(
+                id = RideId("ride-granular"),
+                endTime = startTime.plusSeconds(totalSeconds.toLong()),
+                zoneOffset = localOffset,
+                metrics = sampleRide.metrics.copy(
+                    distances = distanceSamples,
+                    totalDistanceMeters = cumulative,
+                ),
+            )
+            val capturedDistanceBatches = mutableListOf<List<DistanceRecord>>()
+            coEvery { client.insertRecords(match { it.any { record -> record is DistanceRecord } }) } answers {
+                val batch = firstArg<List<Record>>()
+                val distanceBatch = batch.filterIsInstance<DistanceRecord>()
+                check(batch.size <= 100) { "Distance batch exceeded max size 100: ${batch.size}" }
+                capturedDistanceBatches.add(distanceBatch)
+                capturedRecords.addAll(batch)
+                InsertRecordsResponse(emptyList())
+            }
+            val gateway = AndroidHealthConnectGateway(client)
+
+            //when
+            gateway.upsertRide(ride, SyncPreferences())
+
+            //then
+            capturedDistanceBatches.size shouldBe 2
+            capturedDistanceBatches.all { it.size <= 100 } shouldBe true
+
+            val distanceRecords = capturedRecords.filterIsInstance<DistanceRecord>()
+            distanceRecords shouldHaveSize 105
+            distanceRecords.sumOf { it.distance.inMeters } shouldBe (cumulative plusOrMinus 0.01)
+            distanceRecords.first().metadata.clientRecordId shouldBe "karoo_dist_ride-granular"
+            distanceRecords[1].metadata.clientRecordId shouldBe "karoo_dist_ride-granular_1"
+            distanceRecords.map { it.metadata.clientRecordId }.distinct() shouldHaveSize distanceRecords.size
+
+            val pauseStartTime = startTime.plusSeconds(pauseStart.toLong())
+            val pauseEndTime = startTime.plusSeconds(pauseEnd.toLong())
+            distanceRecords.none { record ->
+                record.startTime.isBefore(pauseEndTime) && record.endTime.isAfter(pauseStartTime)
+            } shouldBe true
+
+            distanceRecords.forEach { record ->
+                (record.startTime < record.endTime) shouldBe true
+                record.startZoneOffset shouldBe localOffset
+                record.endZoneOffset shouldBe localOffset
+                record.metadata.recordingMethod shouldBe Metadata.RECORDING_METHOD_ACTIVELY_RECORDED
+                record.metadata.clientRecordVersion shouldBe 1L
+                record.metadata.device shouldBe expectedDevice
+            }
+        }
+
+        "should stop inserting remaining distance batches when first batch throws SecurityException while still inserting other metrics" {
+            //given
+            val totalSeconds = 7_200
+            val distanceSamples = (0..totalSeconds).map { second ->
+                DistanceSample(startTime.plusSeconds(second.toLong()), second * 10.0)
+            }
+            val ride = sampleRide.copy(
+                endTime = startTime.plusSeconds(totalSeconds.toLong()),
+                metrics = sampleRide.metrics.copy(
+                    distances = distanceSamples,
+                    totalDistanceMeters = 72_000.0,
+                ),
+            )
+            var distanceBatchCalls = 0
+            coEvery { client.insertRecords(match { it.any { record -> record is DistanceRecord } }) } answers {
+                distanceBatchCalls++
+                throw SecurityException("Distance permission denied")
+            }
+            val gateway = AndroidHealthConnectGateway(client)
+
+            //when
+            gateway.upsertRide(ride, SyncPreferences())
+
+            //then
+            distanceBatchCalls shouldBe 1
+            capturedRecords.filterIsInstance<DistanceRecord>() shouldBe emptyList()
             capturedRecords.filterIsInstance<HeartRateRecord>() shouldHaveSize 1
             capturedRecords.filterIsInstance<PowerRecord>() shouldHaveSize 1
             capturedRecords.filterIsInstance<SpeedRecord>() shouldHaveSize 1

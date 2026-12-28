@@ -21,3 +21,8 @@ data class SpeedSample(
     val timestamp: Instant,
     val metersPerSecond: Double,
 )
+
+data class DistanceSample(
+    val timestamp: Instant,
+    val cumulativeMeters: Double,
+)

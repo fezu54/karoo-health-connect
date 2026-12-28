@@ -16,6 +16,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import org.happycode.karoo.health_connect.domain.gateway.FitParser
 import org.happycode.karoo.health_connect.domain.model.CadenceSample
+import org.happycode.karoo.health_connect.domain.model.DistanceSample
 import org.happycode.karoo.health_connect.domain.model.GpsPoint
 import org.happycode.karoo.health_connect.domain.model.HeartRateSample
 import org.happycode.karoo.health_connect.domain.model.PowerSample
@@ -53,6 +54,7 @@ class GarminFitParserAdapter(
         private val powers = mutableListOf<PowerSample>()
         private val cadences = mutableListOf<CadenceSample>()
         private val speeds = mutableListOf<SpeedSample>()
+        private val distances = mutableListOf<DistanceSample>()
         private val route = mutableListOf<GpsPoint>()
 
         override fun onMesg(mesg: ActivityMesg) {
@@ -84,6 +86,10 @@ class GarminFitParserAdapter(
 
             mesg.speed?.toDouble()?.takeIf { it >= 0.0 }?.let { speedMps ->
                 speeds.add(SpeedSample(timestamp, speedMps))
+            }
+
+            mesg.distance?.toDouble()?.takeIf { it >= 0.0 }?.let { distanceMeters ->
+                distances.add(DistanceSample(timestamp, distanceMeters))
             }
 
             val lat = mesg.positionLat
@@ -126,8 +132,9 @@ class GarminFitParserAdapter(
                 powers = powers,
                 cadences = cadences,
                 speeds = speeds,
+                distances = distances,
                 route = route,
-                totalDistanceMeters = session?.totalDistance?.toDouble(),
+                totalDistanceMeters = session?.totalDistance?.toDouble() ?: distances.lastOrNull()?.cumulativeMeters,
                 totalElevationGainMeters = session?.totalAscent?.toDouble(),
                 totalCalories = session?.totalCalories,
             )
