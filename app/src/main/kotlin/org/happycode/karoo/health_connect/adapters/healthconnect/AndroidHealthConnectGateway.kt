@@ -33,6 +33,7 @@ class AndroidHealthConnectGateway(
 
     private val seriesChunker = SeriesChunker()
     private val routeSimplifier = ExerciseRouteSimplifier()
+    private val distanceChunker = DistanceRecordChunker()
 
     override suspend fun isAvailable(): Boolean = availabilityChecker()
 
@@ -79,19 +80,7 @@ class AndroidHealthConnectGateway(
     }
 
     private suspend fun insertSummaryMetrics(ride: Ride, preferences: SyncPreferences) {
-        ride.metrics.totalDistanceMeters?.takeIf { it > 0.0 }?.let { distanceMeters ->
-            insertMetricSafe(
-                DistanceRecord(
-                    startTime = ride.startTime,
-                    startZoneOffset = ride.zoneOffset,
-                    endTime = ride.endTime,
-                    endZoneOffset = ride.zoneOffset,
-                    distance = Length.meters(distanceMeters),
-                    metadata = buildMetadata("karoo_dist_${ride.id.value}"),
-                ),
-                "distance",
-            )
-        }
+        insertDistanceMetrics(ride)
 
         if (preferences.syncCalories) {
             ride.metrics.totalCalories?.takeIf { it > 0 }?.let { calories ->
@@ -232,8 +221,38 @@ class AndroidHealthConnectGateway(
         }
     }
 
-    private suspend fun insertMetricRecordsSafe(records: List<Record>, metricName: String) {
-        for (batch in records.chunked(MAX_RECORDS_PER_BATCH)) {
+    private suspend fun insertDistanceMetrics(ride: Ride) {
+        val baseRecordId = "karoo_dist_${ride.id.value}"
+        val records = distanceChunker
+            .chunk(
+                samples = ride.metrics.distances,
+                totalDistanceMeters = ride.metrics.totalDistanceMeters,
+                rideStartTime = ride.startTime.toKotlinInstant(),
+                rideEndTime = ride.endTime.toKotlinInstant(),
+            )
+            .mapIndexed { chunkIndex, chunk ->
+                val recordId = if (chunkIndex == 0) baseRecordId else "${baseRecordId}_$chunkIndex"
+                DistanceRecord(
+                    startTime = chunk.startTime.toJavaInstant(),
+                    startZoneOffset = ride.zoneOffset,
+                    endTime = chunk.endTime.toJavaInstant(),
+                    endZoneOffset = ride.zoneOffset,
+                    distance = Length.meters(chunk.distanceMeters),
+                    metadata = buildMetadata(recordId),
+                )
+            }
+
+        if (records.isNotEmpty()) {
+            insertMetricRecordsSafe(records, "distance", MAX_DISTANCE_RECORDS_PER_BATCH)
+        }
+    }
+
+    private suspend fun insertMetricRecordsSafe(
+        records: List<Record>,
+        metricName: String,
+        maxBatchSize: Int = MAX_RECORDS_PER_BATCH,
+    ) {
+        for (batch in records.chunked(maxBatchSize)) {
             val result = runCatching {
                 healthConnectClient.insertRecords(batch)
             }
@@ -289,6 +308,7 @@ class AndroidHealthConnectGateway(
         private const val TAG = "HealthConnectGateway"
         private const val CLIENT_RECORD_VERSION = 1L
         private const val MAX_RECORDS_PER_BATCH = 5
+        private const val MAX_DISTANCE_RECORDS_PER_BATCH = 100
         private val KAROO_DEVICE = Device(
             type = Device.TYPE_UNKNOWN,
             manufacturer = "Hammerhead",

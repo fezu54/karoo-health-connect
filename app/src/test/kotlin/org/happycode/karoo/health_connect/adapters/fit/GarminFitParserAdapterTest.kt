@@ -53,6 +53,7 @@ class GarminFitParserAdapterTest : FreeSpec() {
             power = 240
             cadence = 90
             speed = 8.33f
+            distance = 1250.5f
             positionLat = 565257912
             positionLong = 101869824
             altitude = 410.5f
@@ -85,6 +86,9 @@ class GarminFitParserAdapterTest : FreeSpec() {
 
         metrics.speeds.size shouldBe 1
         metrics.speeds.first().metersPerSecond shouldBe (8.33 plusOrMinus 0.01)
+
+        metrics.distances.size shouldBe 1
+        metrics.distances.first().cumulativeMeters shouldBe (1250.5 plusOrMinus 0.1)
 
         metrics.route.size shouldBe 1
         val (_, lat, long, alt) = metrics.route.first()
@@ -122,6 +126,7 @@ class GarminFitParserAdapterTest : FreeSpec() {
         metrics.heartRates shouldBe emptyList()
         metrics.powers shouldBe emptyList()
         metrics.cadences shouldBe emptyList()
+        metrics.distances shouldBe emptyList()
         metrics.route shouldBe emptyList()
         metrics.speeds.size shouldBe 1
         metrics.speeds.first().metersPerSecond shouldBe (7.0 plusOrMinus 0.01)
@@ -187,6 +192,38 @@ class GarminFitParserAdapterTest : FreeSpec() {
 
         //then
         ride.zoneOffset shouldBe ZoneOffset.ofHours(1)
+    }
+
+    "should parse cumulative distance samples in order and fall back totalDistanceMeters when session distance missing" {
+        //given
+        val startTime = Instant.parse("2026-11-09T08:00:00Z")
+        val encoder = BufferEncoder(Fit.ProtocolVersion.V2_0)
+        encoder.write(
+            SessionMesg().apply {
+                this.startTime = DateTime(Date.from(startTime))
+                totalElapsedTime = 120f
+                sport = Sport.CYCLING
+            },
+        )
+        listOf(0L to 0.0f, 60L to 520.5f, 120L to 1_100.25f).forEach { (offsetSeconds, cumulativeMeters) ->
+            encoder.write(
+                RecordMesg().apply {
+                    timestamp = DateTime(Date.from(startTime.plusSeconds(offsetSeconds)))
+                    distance = cumulativeMeters
+                },
+            )
+        }
+        val fitInputStream = ByteArrayInputStream(encoder.close())
+
+        //when
+        val ride = adapter.parse(fitInputStream)
+
+        //then
+        ride.metrics.distances.size shouldBe 3
+        ride.metrics.distances[0].cumulativeMeters shouldBe (0.0 plusOrMinus 0.1)
+        ride.metrics.distances[1].cumulativeMeters shouldBe (520.5 plusOrMinus 0.1)
+        ride.metrics.distances[2].cumulativeMeters shouldBe (1_100.25 plusOrMinus 0.1)
+        ride.metrics.totalDistanceMeters shouldBe (1_100.25 plusOrMinus 0.1)
     }
 }
 
