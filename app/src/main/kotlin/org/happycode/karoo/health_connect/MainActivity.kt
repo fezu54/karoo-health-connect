@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.permission.HealthPermission
+import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.CyclingPedalingCadenceRecord
 import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.ElevationGainedRecord
@@ -108,6 +109,7 @@ class MainActivity : ComponentActivity() {
         val permissions = setOf(
             HealthPermission.getWritePermission(ExerciseSessionRecord::class),
             HealthPermission.getWritePermission(DistanceRecord::class),
+            HealthPermission.getWritePermission(ActiveCaloriesBurnedRecord::class),
             HealthPermission.getWritePermission(TotalCaloriesBurnedRecord::class),
             HealthPermission.getWritePermission(ElevationGainedRecord::class),
             HealthPermission.getWritePermission(HeartRateRecord::class),

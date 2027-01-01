@@ -1,6 +1,7 @@
 package org.happycode.karoo.health_connect.adapters.healthconnect
 
 import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.CyclingPedalingCadenceRecord
 import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.ElevationGainedRecord
@@ -101,7 +102,7 @@ class AndroidHealthConnectGatewayTest : FreeSpec() {
             gateway.upsertRide(sampleRide, preferences)
 
             //then
-            capturedRecords shouldHaveSize 8
+            capturedRecords shouldHaveSize 9
 
             val session = capturedRecords.asSequence().filterIsInstance<ExerciseSessionRecord>().single()
             session.title shouldBe "Morning Ride"
@@ -118,6 +119,10 @@ class AndroidHealthConnectGatewayTest : FreeSpec() {
             val calories = capturedRecords.asSequence().filterIsInstance<TotalCaloriesBurnedRecord>().single()
             calories.metadata.clientRecordId shouldBe "karoo_cal_ride-99"
             calories.energy.inKilocalories shouldBe 600.0
+
+            val activeCalories = capturedRecords.asSequence().filterIsInstance<ActiveCaloriesBurnedRecord>().single()
+            activeCalories.metadata.clientRecordId shouldBe "karoo_active_cal_ride-99"
+            activeCalories.energy.inKilocalories shouldBe 600.0
 
             val elevation = capturedRecords.asSequence().filterIsInstance<ElevationGainedRecord>().single()
             elevation.metadata.clientRecordId shouldBe "karoo_elev_ride-99"
@@ -167,6 +172,7 @@ class AndroidHealthConnectGatewayTest : FreeSpec() {
             capturedRecords.filterIsInstance<CyclingPedalingCadenceRecord>() shouldBe emptyList()
             capturedRecords.filterIsInstance<SpeedRecord>() shouldBe emptyList()
             capturedRecords.filterIsInstance<TotalCaloriesBurnedRecord>() shouldBe emptyList()
+            capturedRecords.filterIsInstance<ActiveCaloriesBurnedRecord>() shouldBe emptyList()
             capturedRecords.filterIsInstance<ElevationGainedRecord>() shouldBe emptyList()
         }
 
@@ -220,7 +226,7 @@ class AndroidHealthConnectGatewayTest : FreeSpec() {
             gateway.upsertRide(localRide, SyncPreferences())
 
             //then
-            capturedRecords shouldHaveSize 8
+            capturedRecords shouldHaveSize 9
 
             val session = capturedRecords.filterIsInstance<ExerciseSessionRecord>().single()
             session.startTime shouldBe startTime
@@ -239,6 +245,12 @@ class AndroidHealthConnectGatewayTest : FreeSpec() {
             calories.endTime shouldBe endTime
             calories.startZoneOffset shouldBe localOffset
             calories.endZoneOffset shouldBe localOffset
+
+            val activeCalories = capturedRecords.filterIsInstance<ActiveCaloriesBurnedRecord>().single()
+            activeCalories.startTime shouldBe startTime
+            activeCalories.endTime shouldBe endTime
+            activeCalories.startZoneOffset shouldBe localOffset
+            activeCalories.endZoneOffset shouldBe localOffset
 
             val elevation = capturedRecords.filterIsInstance<ElevationGainedRecord>().single()
             elevation.startTime shouldBe startTime
@@ -274,11 +286,11 @@ class AndroidHealthConnectGatewayTest : FreeSpec() {
             speed.endZoneOffset shouldBe localOffset
         }
 
-        "should tag all records as actively recorded by Hammerhead Karoo with version 1 when upserting ride" {
+        "should tag all records as actively recorded by Hammerhead Karoo with version 2 when upserting ride" {
             //given
             val gateway = AndroidHealthConnectGateway(client)
             val expectedDevice = Device(
-                type = Device.TYPE_UNKNOWN,
+                type = Device.TYPE_FITNESS_BAND,
                 manufacturer = "Hammerhead",
                 model = "Karoo",
             )
@@ -287,10 +299,10 @@ class AndroidHealthConnectGatewayTest : FreeSpec() {
             gateway.upsertRide(sampleRide, SyncPreferences())
 
             //then
-            capturedRecords shouldHaveSize 8
+            capturedRecords shouldHaveSize 9
             capturedRecords.forEach { record ->
                 record.metadata.recordingMethod shouldBe Metadata.RECORDING_METHOD_ACTIVELY_RECORDED
-                record.metadata.clientRecordVersion shouldBe 1L
+                record.metadata.clientRecordVersion shouldBe 2L
                 record.metadata.device shouldBe expectedDevice
             }
         }
@@ -299,7 +311,7 @@ class AndroidHealthConnectGatewayTest : FreeSpec() {
             //given
             val gateway = AndroidHealthConnectGateway(client)
             val expectedDevice = Device(
-                type = Device.TYPE_UNKNOWN,
+                type = Device.TYPE_FITNESS_BAND,
                 manufacturer = "Hammerhead",
                 model = "Karoo",
             )
@@ -319,7 +331,7 @@ class AndroidHealthConnectGatewayTest : FreeSpec() {
             //then
             val session = capturedRecords.filterIsInstance<ExerciseSessionRecord>().single()
             session.metadata.recordingMethod shouldBe Metadata.RECORDING_METHOD_ACTIVELY_RECORDED
-            session.metadata.clientRecordVersion shouldBe 1L
+            session.metadata.clientRecordVersion shouldBe 2L
             session.metadata.device shouldBe expectedDevice
         }
 
@@ -471,7 +483,7 @@ class AndroidHealthConnectGatewayTest : FreeSpec() {
             val pauseEnd = 3_900
             val localOffset = ZoneOffset.ofHours(1)
             val expectedDevice = Device(
-                type = Device.TYPE_UNKNOWN,
+                type = Device.TYPE_FITNESS_BAND,
                 manufacturer = "Hammerhead",
                 model = "Karoo",
             )
@@ -527,9 +539,23 @@ class AndroidHealthConnectGatewayTest : FreeSpec() {
                 record.startZoneOffset shouldBe localOffset
                 record.endZoneOffset shouldBe localOffset
                 record.metadata.recordingMethod shouldBe Metadata.RECORDING_METHOD_ACTIVELY_RECORDED
-                record.metadata.clientRecordVersion shouldBe 1L
+                record.metadata.clientRecordVersion shouldBe 2L
                 record.metadata.device shouldBe expectedDevice
             }
+        }
+
+        "should still insert total calories when active calories throws SecurityException" {
+            //given
+            val gateway = AndroidHealthConnectGateway(client)
+            coEvery { client.insertRecords(match { it.any { record -> record is ActiveCaloriesBurnedRecord } }) } throws
+                SecurityException("Active calories permission denied")
+
+            //when
+            gateway.upsertRide(sampleRide, SyncPreferences())
+
+            //then
+            capturedRecords.filterIsInstance<ActiveCaloriesBurnedRecord>() shouldBe emptyList()
+            capturedRecords.filterIsInstance<TotalCaloriesBurnedRecord>() shouldHaveSize 1
         }
 
         "should stop inserting remaining distance batches when first batch throws SecurityException while still inserting other metrics" {

@@ -2,6 +2,7 @@ package org.happycode.karoo.health_connect.adapters.healthconnect
 
 import android.util.Log
 import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.CyclingPedalingCadenceRecord
 import androidx.health.connect.client.records.DistanceRecord
 import androidx.health.connect.client.records.ElevationGainedRecord
@@ -83,19 +84,7 @@ class AndroidHealthConnectGateway(
         insertDistanceMetrics(ride)
 
         if (preferences.syncCalories) {
-            ride.metrics.totalCalories?.takeIf { it > 0 }?.let { calories ->
-                insertMetricSafe(
-                    TotalCaloriesBurnedRecord(
-                        startTime = ride.startTime,
-                        startZoneOffset = ride.zoneOffset,
-                        endTime = ride.endTime,
-                        endZoneOffset = ride.zoneOffset,
-                        energy = Energy.kilocalories(calories.toDouble()),
-                        metadata = buildMetadata("karoo_cal_${ride.id.value}"),
-                    ),
-                    "calories",
-                )
-            }
+            insertCalorieMetrics(ride)
         }
 
         if (preferences.syncElevation) {
@@ -221,6 +210,34 @@ class AndroidHealthConnectGateway(
         }
     }
 
+    private suspend fun insertCalorieMetrics(ride: Ride) {
+        ride.metrics.totalCalories?.takeIf { it > 0 }?.let { calories ->
+            val burnedEnergy = Energy.kilocalories(calories.toDouble())
+            insertMetricSafe(
+                TotalCaloriesBurnedRecord(
+                    startTime = ride.startTime,
+                    startZoneOffset = ride.zoneOffset,
+                    endTime = ride.endTime,
+                    endZoneOffset = ride.zoneOffset,
+                    energy = burnedEnergy,
+                    metadata = buildMetadata("karoo_cal_${ride.id.value}"),
+                ),
+                "calories",
+            )
+            insertMetricSafe(
+                ActiveCaloriesBurnedRecord(
+                    startTime = ride.startTime,
+                    startZoneOffset = ride.zoneOffset,
+                    endTime = ride.endTime,
+                    endZoneOffset = ride.zoneOffset,
+                    energy = burnedEnergy,
+                    metadata = buildMetadata("karoo_active_cal_${ride.id.value}"),
+                ),
+                "active calories",
+            )
+        }
+    }
+
     private suspend fun insertDistanceMetrics(ride: Ride) {
         val baseRecordId = "karoo_dist_${ride.id.value}"
         val records = distanceChunker
@@ -306,11 +323,11 @@ class AndroidHealthConnectGateway(
 
     companion object {
         private const val TAG = "HealthConnectGateway"
-        private const val CLIENT_RECORD_VERSION = 1L
+        private const val CLIENT_RECORD_VERSION = 2L
         private const val MAX_RECORDS_PER_BATCH = 5
         private const val MAX_DISTANCE_RECORDS_PER_BATCH = 100
         private val KAROO_DEVICE = Device(
-            type = Device.TYPE_UNKNOWN,
+            type = Device.TYPE_FITNESS_BAND,
             manufacturer = "Hammerhead",
             model = "Karoo",
         )
